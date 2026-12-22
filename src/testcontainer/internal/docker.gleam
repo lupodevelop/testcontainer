@@ -235,7 +235,7 @@ fn encode_registry_auth(a: config.RegistryAuth) -> String {
   let payload =
     json.object([
       #("username", json.string(a.username)),
-      #("password", json.string(cowl.reveal(a.password))),
+      #("password", cowl.with_secret(a.password, json.string)),
     ])
   bit_array.base64_encode(<<json.to_string(payload):utf8>>, False)
 }
@@ -296,7 +296,8 @@ pub fn create_container(
 
   let env_list =
     list.map(container.env(spec), fn(pair) {
-      json.string(pair.0 <> "=" <> cowl.reveal(pair.1))
+      use value <- cowl.with_secret(pair.1)
+      json.string(pair.0 <> "=" <> value)
     })
 
   let port_keys =
@@ -443,7 +444,7 @@ fn validate_envs(
 ) -> Result(Nil, error.Error) {
   let bad =
     list.find(container.env(spec), fn(pair) {
-      contains_crlf(pair.0) || contains_crlf(cowl.reveal(pair.1))
+      contains_crlf(pair.0) || cowl.with_secret(pair.1, contains_crlf)
     })
   case bad {
     Ok(_) ->
