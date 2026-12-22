@@ -7,9 +7,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.2.0] - 2026-12-22
 
 Changes by Daniele.
+
+### Migration
+
+- `exec` no longer gives up after 30 seconds without output. A command that
+  never exits now blocks its caller.
+- An unsupported `DOCKER_HOST`, such as `ssh://`, now fails with
+  `DockerUnavailable`. Unset it to keep using the default local socket.
+- A container that exits before becoming ready now returns `WaitFailed`
+  instead of `WaitTimedOut`. Update code that matches on the latter.
 
 ### Fixed
 
@@ -19,8 +28,7 @@ Changes by Daniele.
   silently using the local socket. Accept a trailing slash and IPv6 hosts in
   `tcp://` addresses.
 - Wait for the whole `TESTCONTAINERS_STOP_TIMEOUT` when stopping a container,
-  and for silent `exec` commands, instead of giving up after 30 seconds. An
-  `exec` command that never exits now blocks its caller.
+  and for silent `exec` commands, instead of giving up after 30 seconds.
 - Support non-ASCII paths and `%` in `copy_file_to`.
 - Fail with `WaitFailed` and the exit code as soon as a container exits before
   becoming ready, instead of waiting for the timeout.
