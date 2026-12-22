@@ -17,7 +17,7 @@ container.new("redis:7-alpine")
 ```
 
 `with_container` starts the container, then polls the strategy at the
-configured interval (default 1 s) until it succeeds or the timeout
+configured interval (default 200 ms) until it succeeds or the timeout
 (default 60 s) elapses. On timeout it returns
 `Error(WaitTimedOut(strategy_description, elapsed_ms))` - `elapsed_ms`
 is the actual wall-clock time, not the configured timeout. If the container
@@ -102,7 +102,7 @@ wait.log("ready")
 ```
 
 Both modifiers return a new `WaitStrategy`. Defaults are 60 s timeout
-and 1 s poll.
+and 200 ms poll.
 
 ## Tips
 

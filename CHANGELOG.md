@@ -28,6 +28,7 @@ Changes by Daniele.
 ### Changed
 
 - Read large container logs in linear time, which also speeds up `wait.log`.
+- Poll wait strategies every 200 ms by default, down from 1 second.
 
 ## [1.1.0] - 2026-10-17
 
