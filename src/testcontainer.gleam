@@ -25,6 +25,12 @@ fn with_standalone(
   release: fn() -> Result(Nil, e),
 ) -> Result(a, e)
 
+@external(erlang, "testcontainer_lifecycle", "with_cleanup")
+fn with_cleanup(
+  body: fn() -> Result(a, e),
+  cleanup: fn() -> Result(Nil, e),
+) -> Result(a, e)
+
 // ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
@@ -130,7 +136,8 @@ pub fn force_stop(c: container.Container) -> Result(Nil, error.Error) {
 }
 
 /// Starts a container, runs `body/1`, then stops and removes it.
-/// A linked guard process ensures cleanup also runs if the caller crashes.
+/// Cleanup also runs before a catchable panic is re-raised. A linked guard
+/// process covers callers that are killed.
 ///
 ///   use c <- testcontainer.with_container(spec)
 ///
@@ -139,8 +146,7 @@ pub fn with_container(
   body: fn(container.Container) -> Result(a, error.Error),
 ) -> Result(a, error.Error) {
   use #(c, guard) <- result.try(start_guarded(spec))
-  let body_result = body(c)
-  combine(body_result, cleanup(c, guard))
+  with_cleanup(fn() { body(c) }, fn() { cleanup(c, guard) })
 }
 
 /// Like `with_container/2` but maps the library's error type into a custom
@@ -159,13 +165,14 @@ pub fn with_container_mapped(
   use #(started, guard) <- result.try(
     start_guarded(spec) |> result.map_error(map_error),
   )
-  let body_result = body(started)
-  combine(body_result, cleanup(started, guard) |> result.map_error(map_error))
+  with_cleanup(fn() { body(started) }, fn() {
+    cleanup(started, guard) |> result.map_error(map_error)
+  })
 }
 
 /// Creates a Docker network, runs `body/1`, then removes it. Cleanup runs
-/// even if `body/1` returns an error. Re-export of `network.with_network/2`
-/// for one-import ergonomics.
+/// even if `body/1` returns an error or panics. Re-export of
+/// `network.with_network/2` for one-import ergonomics.
 ///
 ///   use net <- testcontainer.with_network("test-net")
 ///
@@ -258,8 +265,9 @@ pub fn with_formula(
   body: fn(output) -> Result(a, error.Error),
 ) -> Result(a, error.Error) {
   use #(c, guard) <- result.try(start_guarded(formula.spec(f)))
-  let body_result = result.try(formula.extract(f, c), body)
-  combine(body_result, cleanup(c, guard))
+  with_cleanup(fn() { result.try(formula.extract(f, c), body) }, fn() {
+    cleanup(c, guard)
+  })
 }
 
 /// Acquires a resource using a `StandaloneFormula`, calls `body/1`, then
@@ -294,15 +302,6 @@ fn cleanup(
   let outcome = stop(c)
   process.send(guard, GuardStop)
   outcome
-}
-
-// Body's outcome wins. If body succeeded but cleanup failed, surface the
-// cleanup failure so the caller knows the container was leaked.
-fn combine(body: Result(a, e), cleanup: Result(Nil, e)) -> Result(a, e) {
-  case body, cleanup {
-    Ok(_), Error(e) -> Error(e)
-    _, _ -> body
-  }
 }
 
 /// Starts a container and forces the keep flag, so it will NOT be removed

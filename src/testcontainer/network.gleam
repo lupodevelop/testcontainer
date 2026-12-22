@@ -12,6 +12,12 @@ import testcontainer/internal/docker
 @external(erlang, "docker_transport", "now_ms")
 fn now_ms() -> Int
 
+@external(erlang, "testcontainer_lifecycle", "with_cleanup")
+fn with_cleanup(
+  body: fn() -> Result(a, e),
+  cleanup: fn() -> Result(Nil, e),
+) -> Result(a, e)
+
 // Allow for in-flight Docker calls as well as graceful container shutdown.
 const cleanup_grace_ms = 60_000
 
@@ -35,9 +41,10 @@ pub fn remove(network: Network) -> Result(Nil, error.Error) {
 }
 
 /// Creates a network, runs `body/1`, then removes it. Cleanup runs even if
-/// `body/1` returns an error or the caller process crashes (a linked guard
-/// process performs the removal asynchronously on caller down, retrying
-/// while container guards are still releasing the network's endpoints).
+/// `body/1` returns an error, panics, or the caller process is killed (a
+/// linked guard process performs the removal asynchronously on caller down,
+/// retrying while container guards are still releasing the network's
+/// endpoints).
 ///
 ///   use net <- network.with_network("test-net")
 ///
@@ -46,13 +53,11 @@ pub fn with_network(
   body: fn(Network) -> Result(a, error.Error),
 ) -> Result(a, error.Error) {
   use #(net, guard) <- result.try(create_guarded(name))
-  let body_result = body(net)
-  let remove_result = remove(net)
-  process.send(guard, GuardStop)
-  case body_result, remove_result {
-    Ok(_), Error(rm_e) -> Error(rm_e)
-    _, _ -> body_result
-  }
+  with_cleanup(fn() { body(net) }, fn() {
+    let outcome = remove(net)
+    process.send(guard, GuardStop)
+    outcome
+  })
 }
 
 /// The network's name (as passed to `create/1`).

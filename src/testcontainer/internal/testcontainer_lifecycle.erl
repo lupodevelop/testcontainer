@@ -1,5 +1,5 @@
 -module(testcontainer_lifecycle).
--export([with_standalone/3]).
+-export([with_standalone/3, with_cleanup/2]).
 
 %% The guard owns both acquisition and release. In particular, killing the
 %% caller cannot interrupt an acquisition or a release already in progress.
@@ -81,7 +81,8 @@ capture(Callback) ->
     end.
 
 %% Catchable body errors/exits/throws release the resource before retaining
-%% their original reason and stack, including if release also fails.
+%% their original reason and stack, including if release also fails. A returned
+%% body error wins over a cleanup error; a body success does not.
 with_cleanup(Body, Cleanup) ->
     BodyResult = try Body()
     catch Class:Reason:Stack ->

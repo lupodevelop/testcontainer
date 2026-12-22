@@ -7,6 +7,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+Changes by Daniele.
+
+### Fixed
+
+- Remove containers and networks before re-raising a panic from the body,
+  even when a test runner catches it and keeps the process alive.
+
 ## [1.1.0] - 2026-10-17
 
 ### Migration
