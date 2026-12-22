@@ -23,9 +23,8 @@ pub type Error {
   /// `elapsed_ms` is the actual elapsed wall-clock time.
   WaitTimedOut(strategy_description: String, elapsed_ms: Int)
 
-  /// A wait strategy reported a transient failure (the poll loop will retry
-  /// until the deadline; this variant is also returned when the deadline is
-  /// reached without success for non-timeout reasons).
+  /// A wait strategy can no longer succeed, because the container exited
+  /// before becoming ready. `reason` includes its exit code.
   WaitFailed(strategy_description: String, reason: String)
 
   /// An exec call failed at the Docker API level (not to be confused with

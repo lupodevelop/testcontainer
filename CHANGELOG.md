@@ -22,6 +22,8 @@ Changes by Daniele.
   and for silent `exec` commands, instead of giving up after 30 seconds. An
   `exec` command that never exits now blocks its caller.
 - Support non-ASCII paths and `%` in `copy_file_to`.
+- Fail with `WaitFailed` and the exit code as soon as a container exits before
+  becoming ready, instead of waiting for the timeout.
 
 ## [1.1.0] - 2026-10-17
 

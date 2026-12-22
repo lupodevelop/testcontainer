@@ -60,11 +60,11 @@ fn ports_decoder() -> decode.Decoder(
 // Public entry point
 // ---------------------------------------------------------------------------
 
-/// Runs the wait strategy for the given container, polling until it succeeds
-/// or the strategy's configured timeout expires. `host` is the host the
-/// runner should use to reach mapped ports (already resolved by the caller
-/// from `Config.host_override`, so the runner does not re-read the env on
-/// every poll).
+/// Runs the wait strategy for the given container, polling until it succeeds,
+/// the container exits, or the strategy's configured timeout expires. `host`
+/// is the host the runner should use to reach mapped ports (already resolved
+/// by the caller from `Config.host_override`, so the runner does not re-read
+/// the env on every poll).
 pub fn run(
   strategy: wait.WaitStrategy,
   container_id: String,
@@ -120,20 +120,44 @@ fn poll_loop(
               ))
             False -> Ok(Nil)
           }
-        Error(_) -> {
-          sleep_ms(poll_ms)
-          poll_loop(
-            strategy,
-            container_id,
-            host,
-            pm,
-            start_ms,
-            deadline,
-            poll_ms,
-          )
-        }
+        // The inspect predates the check, so a container that had already
+        // exited can no longer satisfy the strategy.
+        Error(_) ->
+          case option.then(inspect, exited_with) {
+            Some(exit_code) ->
+              Error(error.WaitFailed(
+                wait.describe(strategy),
+                "container exited with code "
+                  <> int.to_string(exit_code)
+                  <> " before becoming ready",
+              ))
+            None -> {
+              sleep_ms(poll_ms)
+              poll_loop(
+                strategy,
+                container_id,
+                host,
+                pm,
+                start_ms,
+                deadline,
+                poll_ms,
+              )
+            }
+          }
       }
     }
+  }
+}
+
+fn exited_with(inspect_json: String) -> Option(Int) {
+  let decoder = {
+    use status <- decode.subfield(["State", "Status"], decode.string)
+    use exit_code <- decode.subfield(["State", "ExitCode"], decode.int)
+    decode.success(#(status, exit_code))
+  }
+  case json.parse(inspect_json, decoder) {
+    Ok(#("exited", exit_code)) | Ok(#("dead", exit_code)) -> Some(exit_code)
+    _ -> None
   }
 }
 
