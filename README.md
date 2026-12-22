@@ -55,6 +55,11 @@ let assert Ok(host_port) = container.host_port(redis, port.tcp(6379))
 gleam add testcontainer
 ```
 
+### Upgrading to 2.0
+
+`cowl` 2.x is now required. If you use `cowl` directly, upgrade it too and
+replace `cowl.reveal` and `cowl.use_secret` with `cowl.with_secret`.
+
 ### Upgrading to 1.2
 
 `exec` now waits until the command exits, an unsupported `DOCKER_HOST` is an
