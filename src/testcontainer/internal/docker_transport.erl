@@ -297,16 +297,10 @@ format_headers(Headers) ->
 %% Returns ok | {error, Reason :: binary()}.
 %% ---------------------------------------------------------------------------
 
-copy_file_to_container(ContainerId, HostPath, ContainerPath)
-    when is_binary(ContainerId) ->
-  copy_file_to_container(binary_to_list(ContainerId), HostPath, ContainerPath);
-copy_file_to_container(ContainerId, HostPath, ContainerPath)
-    when is_binary(HostPath) ->
-  copy_file_to_container(ContainerId, binary_to_list(HostPath), ContainerPath);
-copy_file_to_container(ContainerId, HostPath, ContainerPath)
-    when is_binary(ContainerPath) ->
-  copy_file_to_container(ContainerId, HostPath, binary_to_list(ContainerPath));
-copy_file_to_container(ContainerId, HostPath, ContainerPath) ->
+copy_file_to_container(ContainerId, HostPathBin, ContainerPathBin) ->
+  %% erl_tar would take a binary host path as the file's content.
+  HostPath = unicode:characters_to_list(HostPathBin),
+  ContainerPath = unicode:characters_to_list(ContainerPathBin),
   case has_crlf(ContainerPath) orelse has_crlf(ContainerId) of
     true ->
       {error, <<"path contains CR/LF">>};
@@ -363,7 +357,7 @@ unique_tmp_path(Prefix, Suffix) ->
 
 %% PUT a tar binary to /containers/{Id}/archive?path={Dir}.
 put_tar(ContainerId, ContainerDir, TarBin) ->
-  EncodedDir = query_encode(ContainerDir),
+  EncodedDir = uri_string:quote(unicode:characters_to_binary(ContainerDir), "/"),
   Path = iolist_to_binary([
     "/containers/", ContainerId, "/archive?path=", EncodedDir
   ]),
@@ -405,22 +399,6 @@ put_tar(ContainerId, ContainerDir, TarBin) ->
       {error, list_to_binary(
         io_lib:format("connect ~s: ~p", [endpoint_label(), Reason]))}
   end.
-
-%% Percent-encode characters that are special in URL query strings.
-%% Keeps "/" unchanged (it is already inside a path segment here).
-query_encode(S) when is_list(S) ->
-  list_to_binary(lists:flatmap(fun query_encode_char/1, S)).
-
-query_encode_char($/) -> "/";
-query_encode_char($ ) -> "%20";
-query_encode_char($&) -> "%26";
-query_encode_char($=) -> "%3D";
-query_encode_char($+) -> "%2B";
-query_encode_char($?) -> "%3F";
-query_encode_char($#) -> "%23";
-query_encode_char($\r) -> "%0D";
-query_encode_char($\n) -> "%0A";
-query_encode_char(C)  -> [C].
 
 %% ---------------------------------------------------------------------------
 %% Wait strategy helpers

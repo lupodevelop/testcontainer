@@ -21,6 +21,7 @@ Changes by Daniele.
 - Wait for the whole `TESTCONTAINERS_STOP_TIMEOUT` when stopping a container,
   and for silent `exec` commands, instead of giving up after 30 seconds. An
   `exec` command that never exits now blocks its caller.
+- Support non-ASCII paths and `%` in `copy_file_to`.
 
 ## [1.1.0] - 2026-10-17
 
