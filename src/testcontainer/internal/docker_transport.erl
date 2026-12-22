@@ -15,6 +15,7 @@
 %%   - tcp://host:port → plain TCP connect to host:port
 %%
 %% Default: unix:///var/run/docker.sock (when DOCKER_HOST is unset).
+%% Any other value is an error.
 %% No TLS support - TCP transports must be plain HTTP. For HTTPS Docker
 %% endpoints the user is expected to terminate TLS upstream.
 
@@ -29,45 +30,59 @@ socket_path() ->
     _            -> ?DEFAULT_SOCKET
   end.
 
-%% Resolve the Docker endpoint from DOCKER_HOST.
-%% Returns: {unix, Path :: string()} | {tcp, Host :: string(), Port :: integer()}.
+%% Resolve the Docker endpoint from DOCKER_HOST. An unsupported value is kept
+%% as is, so callers report it instead of reaching a different daemon.
+%% Returns: {unix, Path :: string()} | {tcp, Host :: string(), Port :: integer()}
+%%        | {unsupported, Value :: string()}.
 docker_endpoint() ->
   case os:getenv("DOCKER_HOST") of
     false -> {unix, ?DEFAULT_SOCKET};
     "" -> {unix, ?DEFAULT_SOCKET};
-    "unix://" ++ Rest -> {unix, Rest};
-    "tcp://" ++ Rest -> parse_tcp(Rest);
+    "unix:///" ++ Rest -> {unix, "/" ++ Rest};
+    "tcp://" ++ _ = Raw -> parse_tcp(Raw);
     "/" ++ _ = Raw -> {unix, Raw};
-    _Other -> {unix, ?DEFAULT_SOCKET}
+    Other -> {unsupported, Other}
   end.
 
-parse_tcp(HostPort) ->
-  case string:split(HostPort, ":") of
-    [H, P] ->
-      case string:to_integer(P) of
-        {Int, ""} when is_integer(Int) -> {tcp, H, Int};
-        _ -> {unix, ?DEFAULT_SOCKET}
+parse_tcp(Raw) ->
+  case uri_string:parse(Raw) of
+    #{host := [_ | _] = Host, path := Path} = Uri when Path =:= ""; Path =:= "/" ->
+      Extra = maps:without([scheme, host, port, path], Uri),
+      case maps:get(port, Uri, 2375) of
+        Port when is_integer(Port), Port >= 1, Port =< 65535, Extra =:= #{} ->
+          {tcp, Host, Port};
+        _ -> {unsupported, Raw}
       end;
-    [H] -> {tcp, H, 2375};
-    _ -> {unix, ?DEFAULT_SOCKET}
+    _ -> {unsupported, Raw}
   end.
 
 connect_endpoint() ->
   case docker_endpoint() of
-    {unix, Path} ->
-      gen_tcp:connect({local, Path}, 0,
-                      [binary, {active, false}, {packet, raw}],
-                      deadline_timeout(?CONNECT_TIMEOUT));
+    {unix, Path} -> connect_socket({local, Path}, 0);
     {tcp, Host, Port} ->
-      gen_tcp:connect(Host, Port,
-                      [binary, {active, false}, {packet, raw}],
-                      deadline_timeout(?CONNECT_TIMEOUT))
+      %% gen_tcp selects IPv6 only for address tuples, not for strings.
+      case inet:parse_ipv6strict_address(Host) of
+        {ok, Address} -> connect_socket(Address, Port);
+        {error, _} -> connect_socket(Host, Port)
+      end;
+    {unsupported, _} -> {error, unsupported_docker_host}
   end.
+
+connect_socket(Address, Port) ->
+  gen_tcp:connect(Address, Port,
+                  [binary, {active, false}, {packet, raw}],
+                  deadline_timeout(?CONNECT_TIMEOUT)).
 
 endpoint_label() ->
   Label = case docker_endpoint() of
-    {unix, Path}      -> Path;
-    {tcp, Host, Port} -> Host ++ ":" ++ integer_to_list(Port)
+    {unix, Path} -> Path;
+    {tcp, Host, Port} ->
+      Name = case lists:member($:, Host) of
+        true -> "[" ++ Host ++ "]";
+        false -> Host
+      end,
+      Name ++ ":" ++ integer_to_list(Port);
+    {unsupported, Value} -> Value
   end,
   unicode:characters_to_binary(Label).
 

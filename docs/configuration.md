@@ -12,6 +12,10 @@ How `testcontainer` reaches the daemon.
 | _(unset)_                      | `unix:///var/run/docker.sock`      |
 | `unix:///path/to/docker.sock`  | Unix domain socket at that path    |
 | `tcp://host:port`              | Plain TCP HTTP/1.1 (no TLS)        |
+| `tcp://[::1]:port`             | Same, over IPv6                    |
+
+The port defaults to `2375`. Any other value, such as `ssh://` or
+`https://`, fails with `DockerUnavailable`.
 
 For Docker Desktop on macOS (Colima, Rancher Desktop, OrbStack…) the
 default Unix path usually works because Docker Desktop forwards a

@@ -15,6 +15,9 @@ Changes by Daniele.
 
 - Remove containers and networks before re-raising a panic from the body,
   even when a test runner catches it and keeps the process alive.
+- Report an unsupported `DOCKER_HOST` as `DockerUnavailable` instead of
+  silently using the local socket. Accept a trailing slash and IPv6 hosts in
+  `tcp://` addresses.
 
 ## [1.1.0] - 2026-10-17
 

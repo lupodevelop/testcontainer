@@ -2,7 +2,8 @@
 /// Each carries enough context to diagnose the problem without scraping logs.
 pub type Error {
   /// The Docker daemon could not be reached at the configured endpoint.
-  /// `socket_path` contains the Unix socket path or TCP `host:port`.
+  /// `socket_path` contains the Unix socket path or TCP `host:port`, or the
+  /// raw `DOCKER_HOST` value when it is not supported.
   DockerUnavailable(socket_path: String, reason: String)
 
   /// The image could not be pulled (network error, auth required, not found).
