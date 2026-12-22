@@ -1,5 +1,5 @@
 -module(docker_transport).
--export([request/4, parse_response/1,
+-export([request/4, request/5, parse_response/1,
          tcp_can_connect/2, http_get_status/3,
          now_ms/0, sleep_ms/1,
          with_deadline/2,
@@ -15,6 +15,7 @@
 %%   - tcp://host:port → plain TCP connect to host:port
 %%
 %% Default: unix:///var/run/docker.sock (when DOCKER_HOST is unset).
+%% Any other value is an error.
 %% No TLS support - TCP transports must be plain HTTP. For HTTPS Docker
 %% endpoints the user is expected to terminate TLS upstream.
 
@@ -29,53 +30,72 @@ socket_path() ->
     _            -> ?DEFAULT_SOCKET
   end.
 
-%% Resolve the Docker endpoint from DOCKER_HOST.
-%% Returns: {unix, Path :: string()} | {tcp, Host :: string(), Port :: integer()}.
+%% Resolve the Docker endpoint from DOCKER_HOST. An unsupported value is kept
+%% as is, so callers report it instead of reaching a different daemon.
+%% Returns: {unix, Path :: string()} | {tcp, Host :: string(), Port :: integer()}
+%%        | {unsupported, Value :: string()}.
 docker_endpoint() ->
   case os:getenv("DOCKER_HOST") of
     false -> {unix, ?DEFAULT_SOCKET};
     "" -> {unix, ?DEFAULT_SOCKET};
-    "unix://" ++ Rest -> {unix, Rest};
-    "tcp://" ++ Rest -> parse_tcp(Rest);
+    "unix:///" ++ Rest -> {unix, "/" ++ Rest};
+    "tcp://" ++ _ = Raw -> parse_tcp(Raw);
     "/" ++ _ = Raw -> {unix, Raw};
-    _Other -> {unix, ?DEFAULT_SOCKET}
+    Other -> {unsupported, Other}
   end.
 
-parse_tcp(HostPort) ->
-  case string:split(HostPort, ":") of
-    [H, P] ->
-      case string:to_integer(P) of
-        {Int, ""} when is_integer(Int) -> {tcp, H, Int};
-        _ -> {unix, ?DEFAULT_SOCKET}
+parse_tcp(Raw) ->
+  case uri_string:parse(Raw) of
+    #{host := [_ | _] = Host, path := Path} = Uri when Path =:= ""; Path =:= "/" ->
+      Extra = maps:without([scheme, host, port, path], Uri),
+      case maps:get(port, Uri, 2375) of
+        Port when is_integer(Port), Port >= 1, Port =< 65535, Extra =:= #{} ->
+          {tcp, Host, Port};
+        _ -> {unsupported, Raw}
       end;
-    [H] -> {tcp, H, 2375};
-    _ -> {unix, ?DEFAULT_SOCKET}
+    _ -> {unsupported, Raw}
   end.
 
 connect_endpoint() ->
   case docker_endpoint() of
-    {unix, Path} ->
-      gen_tcp:connect({local, Path}, 0,
-                      [binary, {active, false}, {packet, raw}],
-                      deadline_timeout(?CONNECT_TIMEOUT));
+    {unix, Path} -> connect_socket({local, Path}, 0);
     {tcp, Host, Port} ->
-      gen_tcp:connect(Host, Port,
-                      [binary, {active, false}, {packet, raw}],
-                      deadline_timeout(?CONNECT_TIMEOUT))
+      %% gen_tcp selects IPv6 only for address tuples, not for strings.
+      case inet:parse_ipv6strict_address(Host) of
+        {ok, Address} -> connect_socket(Address, Port);
+        {error, _} -> connect_socket(Host, Port)
+      end;
+    {unsupported, _} -> {error, unsupported_docker_host}
   end.
+
+connect_socket(Address, Port) ->
+  gen_tcp:connect(Address, Port,
+                  [binary, {active, false}, {packet, raw}],
+                  deadline_timeout(?CONNECT_TIMEOUT)).
 
 endpoint_label() ->
   Label = case docker_endpoint() of
-    {unix, Path}      -> Path;
-    {tcp, Host, Port} -> Host ++ ":" ++ integer_to_list(Port)
+    {unix, Path} -> Path;
+    {tcp, Host, Port} ->
+      Name = case lists:member($:, Host) of
+        true -> "[" ++ Host ++ "]";
+        false -> Host
+      end,
+      Name ++ ":" ++ integer_to_list(Port);
+    {unsupported, Value} -> Value
   end,
   unicode:characters_to_binary(Label).
 
 request(Method, Path, Headers, Body) ->
+  request(Method, Path, Headers, Body, {milliseconds, ?RECV_TIMEOUT}).
+
+%% Timeout bounds each wait for data, not the whole response. A readiness
+%% deadline still applies, including to infinity.
+request(Method, Path, Headers, Body, Timeout) ->
   case connect_endpoint() of
     {ok, Socket} ->
       Result = try
-        do_http_request(Socket, Method, Path, Headers, Body)
+        do_http_request(Socket, Method, Path, Headers, Body, recv_timeout(Timeout))
       after
         gen_tcp:close(Socket)
       end,
@@ -85,7 +105,10 @@ request(Method, Path, Headers, Body) ->
         io_lib:format("connect ~s: ~p", [endpoint_label(), Reason]))}
   end.
 
-do_http_request(Socket, Method, Path, Headers, Body) ->
+recv_timeout({milliseconds, Ms}) -> Ms;
+recv_timeout(infinity) -> infinity.
+
+do_http_request(Socket, Method, Path, Headers, Body, RecvTimeout) ->
   BodyBin = to_binary(Body),
   MethodBin = method_bin(Method),
   ContentLength = byte_size(BodyBin),
@@ -101,7 +124,7 @@ do_http_request(Socket, Method, Path, Headers, Body) ->
   ]),
   case gen_tcp:send(Socket, Request) of
     ok ->
-      case recv_all(Socket, []) of
+      case recv_all(Socket, [], RecvTimeout) of
         {ok, RawResp} -> parse_response(RawResp);
         {error, Err}  -> {error, list_to_binary(io_lib:format("recv: ~p", [Err]))}
       end;
@@ -111,11 +134,14 @@ do_http_request(Socket, Method, Path, Headers, Body) ->
 
 %% Accumulate as iolist, concat once at end (avoid O(n^2) binary grow).
 recv_all(Socket, Acc) ->
-  case deadline_timeout(?RECV_TIMEOUT) of
+  recv_all(Socket, Acc, ?RECV_TIMEOUT).
+
+recv_all(Socket, Acc, RecvTimeout) ->
+  case deadline_timeout(RecvTimeout) of
     0 -> {error, timeout};
     Timeout ->
       case gen_tcp:recv(Socket, 0, Timeout) of
-        {ok, Data}      -> recv_all(Socket, [Acc, Data]);
+        {ok, Data}      -> recv_all(Socket, [Acc, Data], RecvTimeout);
         {error, closed} -> {ok, iolist_to_binary(Acc)};
         {error, Reason} -> {error, Reason}
       end
@@ -271,16 +297,10 @@ format_headers(Headers) ->
 %% Returns ok | {error, Reason :: binary()}.
 %% ---------------------------------------------------------------------------
 
-copy_file_to_container(ContainerId, HostPath, ContainerPath)
-    when is_binary(ContainerId) ->
-  copy_file_to_container(binary_to_list(ContainerId), HostPath, ContainerPath);
-copy_file_to_container(ContainerId, HostPath, ContainerPath)
-    when is_binary(HostPath) ->
-  copy_file_to_container(ContainerId, binary_to_list(HostPath), ContainerPath);
-copy_file_to_container(ContainerId, HostPath, ContainerPath)
-    when is_binary(ContainerPath) ->
-  copy_file_to_container(ContainerId, HostPath, binary_to_list(ContainerPath));
-copy_file_to_container(ContainerId, HostPath, ContainerPath) ->
+copy_file_to_container(ContainerId, HostPathBin, ContainerPathBin) ->
+  %% erl_tar would take a binary host path as the file's content.
+  HostPath = unicode:characters_to_list(HostPathBin),
+  ContainerPath = unicode:characters_to_list(ContainerPathBin),
   case has_crlf(ContainerPath) orelse has_crlf(ContainerId) of
     true ->
       {error, <<"path contains CR/LF">>};
@@ -337,7 +357,7 @@ unique_tmp_path(Prefix, Suffix) ->
 
 %% PUT a tar binary to /containers/{Id}/archive?path={Dir}.
 put_tar(ContainerId, ContainerDir, TarBin) ->
-  EncodedDir = query_encode(ContainerDir),
+  EncodedDir = uri_string:quote(unicode:characters_to_binary(ContainerDir), "/"),
   Path = iolist_to_binary([
     "/containers/", ContainerId, "/archive?path=", EncodedDir
   ]),
@@ -379,22 +399,6 @@ put_tar(ContainerId, ContainerDir, TarBin) ->
       {error, list_to_binary(
         io_lib:format("connect ~s: ~p", [endpoint_label(), Reason]))}
   end.
-
-%% Percent-encode characters that are special in URL query strings.
-%% Keeps "/" unchanged (it is already inside a path segment here).
-query_encode(S) when is_list(S) ->
-  list_to_binary(lists:flatmap(fun query_encode_char/1, S)).
-
-query_encode_char($/) -> "/";
-query_encode_char($ ) -> "%20";
-query_encode_char($&) -> "%26";
-query_encode_char($=) -> "%3D";
-query_encode_char($+) -> "%2B";
-query_encode_char($?) -> "%3F";
-query_encode_char($#) -> "%23";
-query_encode_char($\r) -> "%0D";
-query_encode_char($\n) -> "%0A";
-query_encode_char(C)  -> [C].
 
 %% ---------------------------------------------------------------------------
 %% Wait strategy helpers
@@ -480,16 +484,13 @@ deadline_timeout(Default) ->
 
 %% Strip Docker multiplexed log stream framing - concatenated stdout+stderr.
 %% Each frame: 1 byte type | 3 bytes padding | 4 bytes size (big-endian) | <size> bytes data
-strip_log_frames(<<>>) -> <<>>;
-strip_log_frames(<<_Type:8, _Pad:24, Size:32/big, Rest/binary>>) ->
-  case Size =< byte_size(Rest) of
-    true ->
-      <<Frame:Size/binary, Next/binary>> = Rest,
-      <<Frame/binary, (strip_log_frames(Next))/binary>>;
-    false ->
-      Rest
-  end;
-strip_log_frames(Data) -> Data.
+strip_log_frames(Data) -> iolist_to_binary(log_frames(Data, [])).
+
+log_frames(<<_Type:8, _Pad:24, Size:32/big, Frame:Size/binary, Next/binary>>, Acc) ->
+  log_frames(Next, [Acc, Frame]);
+%% Truncated frame - keep what arrived.
+log_frames(<<_Type:8, _Pad:24, _Size:32/big, Rest/binary>>, Acc) -> [Acc, Rest];
+log_frames(Data, Acc) -> [Acc, Data].
 
 %% Split Docker multiplexed exec output into {Stdout, Stderr}.
 %% Type byte: 1 = stdout, 2 = stderr (0 = stdin, ignored).

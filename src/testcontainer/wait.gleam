@@ -27,7 +27,7 @@ pub type WaitStrategyBase {
 
 const default_timeout_ms = 60_000
 
-const default_poll_interval_ms = 1000
+const default_poll_interval_ms = 200
 
 fn wrap(base: WaitStrategyBase) -> WaitStrategy {
   WaitStrategy(base, default_timeout_ms, default_poll_interval_ms)
@@ -100,7 +100,7 @@ pub fn with_timeout(strategy: WaitStrategy, ms: Int) -> WaitStrategy {
   }
 }
 
-/// Sets the polling interval (default 1 s). Values <= 0 are clamped to 1
+/// Sets the polling interval (default 200 ms). Values <= 0 are clamped to 1
 /// to avoid a hot-spin loop.
 pub fn with_poll_interval(strategy: WaitStrategy, ms: Int) -> WaitStrategy {
   let safe = case ms < 1 {

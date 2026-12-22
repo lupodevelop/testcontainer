@@ -17,10 +17,12 @@ container.new("redis:7-alpine")
 ```
 
 `with_container` starts the container, then polls the strategy at the
-configured interval (default 1 s) until it succeeds or the timeout
+configured interval (default 200 ms) until it succeeds or the timeout
 (default 60 s) elapses. On timeout it returns
 `Error(WaitTimedOut(strategy_description, elapsed_ms))` - `elapsed_ms`
-is the actual wall-clock time, not the configured timeout.
+is the actual wall-clock time, not the configured timeout. If the container
+exits before the strategy succeeds, it returns `Error(WaitFailed(...))` with
+the exit code right away.
 
 The remaining readiness budget also limits Docker/probe socket connections,
 reads, and polling sleeps. A probe that completes after the deadline cannot
@@ -100,7 +102,7 @@ wait.log("ready")
 ```
 
 Both modifiers return a new `WaitStrategy`. Defaults are 60 s timeout
-and 1 s poll.
+and 200 ms poll.
 
 ## Tips
 

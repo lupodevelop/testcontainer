@@ -28,6 +28,21 @@ fn transport_request(
   body: String,
 ) -> Result(#(Int, String), String)
 
+/// How long a request may wait for data from the daemon.
+pub type ReceiveTimeout {
+  Milliseconds(Int)
+  Infinity
+}
+
+@external(erlang, "docker_transport", "request")
+fn transport_request_within(
+  method: String,
+  path: String,
+  headers: List(#(String, String)),
+  body: String,
+  timeout: ReceiveTimeout,
+) -> Result(#(Int, String), String)
+
 @external(erlang, "docker_transport", "endpoint_label")
 fn transport_endpoint_label() -> String
 
@@ -101,11 +116,23 @@ fn request_with_headers(
   headers: List(#(String, String)),
   body: String,
 ) -> Result(#(Int, String), error.Error) {
-  case transport_request(method, path, headers, body) {
-    Ok(#(status, response)) -> Ok(#(status, response))
-    Error(reason) ->
-      Error(error.DockerUnavailable(transport_endpoint_label(), reason))
-  }
+  transport_request(method, path, headers, body)
+  |> result.map_error(docker_unavailable)
+}
+
+fn request_within(
+  method: String,
+  path: String,
+  body: String,
+  timeout: ReceiveTimeout,
+) -> Result(#(Int, String), error.Error) {
+  let headers = [#("Content-Type", "application/json")]
+  transport_request_within(method, path, headers, body, timeout)
+  |> result.map_error(docker_unavailable)
+}
+
+fn docker_unavailable(reason: String) -> error.Error {
+  error.DockerUnavailable(transport_endpoint_label(), reason)
 }
 
 fn check_ok(
@@ -515,12 +542,22 @@ pub fn start_container(id: String) -> Result(Nil, error.Error) {
   }
 }
 
+// Docker answers only once the container has stopped, so allow the graceful
+// period plus the usual margin. A negative period means no limit for Docker.
+@internal
+pub fn stop_receive_timeout(timeout_sec: Int) -> ReceiveTimeout {
+  case timeout_sec < 0 {
+    True -> Infinity
+    False -> Milliseconds(timeout_sec * 1000 + 30_000)
+  }
+}
+
 pub fn stop_container(
   id: String,
   timeout_sec: Int,
 ) -> Result(Nil, error.Error) {
   let path = "/containers/" <> id <> "/stop?t=" <> int.to_string(timeout_sec)
-  case request("POST", path, "") {
+  case request_within("POST", path, "", stop_receive_timeout(timeout_sec)) {
     // 204 = stopped, 304 = already stopped - both are fine
     Ok(#(status, _)) if status == 204 || status == 304 -> Ok(Nil)
     Ok(#(status, body)) ->
@@ -629,15 +666,17 @@ pub fn exec_container(
     },
   )
 
-  // Step 2: start exec (blocking - returns multiplexed stdout+stderr stream)
+  // Step 2: start exec (blocking - returns multiplexed stdout+stderr stream).
+  // A command may stay silent for any length of time.
   let start_body =
     json.object([#("Detach", json.bool(False)), #("Tty", json.bool(False))])
   use raw <- result.try(
     case
-      request(
+      request_within(
         "POST",
         "/exec/" <> exec_id <> "/start",
         json.to_string(start_body),
+        Infinity,
       )
     {
       Ok(#(200, body)) -> Ok(body)

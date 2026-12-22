@@ -70,10 +70,10 @@ Your wait strategy didn't succeed within its configured timeout.
 
 ## `WaitFailed(strategy, reason)`
 
-Same family as `WaitTimedOut`, but the strategy reported a reason
-that's not just "no signal yet" (e.g. HTTP returned a clearly wrong
-status repeatedly). The `reason` field carries the latest probe
-output.
+The container exited before the strategy succeeded, so waiting longer
+cannot help. `reason` carries the exit code. A container that fails
+to become ready is always removed, so start the image with `docker run` to
+read its logs.
 
 ## `ExecFailed(id, cmd, exit_code, stderr)`
 
