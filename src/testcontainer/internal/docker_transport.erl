@@ -1,5 +1,5 @@
 -module(docker_transport).
--export([request/4, parse_response/1,
+-export([request/4, request/5, parse_response/1,
          tcp_can_connect/2, http_get_status/3,
          now_ms/0, sleep_ms/1,
          with_deadline/2,
@@ -87,10 +87,15 @@ endpoint_label() ->
   unicode:characters_to_binary(Label).
 
 request(Method, Path, Headers, Body) ->
+  request(Method, Path, Headers, Body, {milliseconds, ?RECV_TIMEOUT}).
+
+%% Timeout bounds each wait for data, not the whole response. A readiness
+%% deadline still applies, including to infinity.
+request(Method, Path, Headers, Body, Timeout) ->
   case connect_endpoint() of
     {ok, Socket} ->
       Result = try
-        do_http_request(Socket, Method, Path, Headers, Body)
+        do_http_request(Socket, Method, Path, Headers, Body, recv_timeout(Timeout))
       after
         gen_tcp:close(Socket)
       end,
@@ -100,7 +105,10 @@ request(Method, Path, Headers, Body) ->
         io_lib:format("connect ~s: ~p", [endpoint_label(), Reason]))}
   end.
 
-do_http_request(Socket, Method, Path, Headers, Body) ->
+recv_timeout({milliseconds, Ms}) -> Ms;
+recv_timeout(infinity) -> infinity.
+
+do_http_request(Socket, Method, Path, Headers, Body, RecvTimeout) ->
   BodyBin = to_binary(Body),
   MethodBin = method_bin(Method),
   ContentLength = byte_size(BodyBin),
@@ -116,7 +124,7 @@ do_http_request(Socket, Method, Path, Headers, Body) ->
   ]),
   case gen_tcp:send(Socket, Request) of
     ok ->
-      case recv_all(Socket, []) of
+      case recv_all(Socket, [], RecvTimeout) of
         {ok, RawResp} -> parse_response(RawResp);
         {error, Err}  -> {error, list_to_binary(io_lib:format("recv: ~p", [Err]))}
       end;
@@ -126,11 +134,14 @@ do_http_request(Socket, Method, Path, Headers, Body) ->
 
 %% Accumulate as iolist, concat once at end (avoid O(n^2) binary grow).
 recv_all(Socket, Acc) ->
-  case deadline_timeout(?RECV_TIMEOUT) of
+  recv_all(Socket, Acc, ?RECV_TIMEOUT).
+
+recv_all(Socket, Acc, RecvTimeout) ->
+  case deadline_timeout(RecvTimeout) of
     0 -> {error, timeout};
     Timeout ->
       case gen_tcp:recv(Socket, 0, Timeout) of
-        {ok, Data}      -> recv_all(Socket, [Acc, Data]);
+        {ok, Data}      -> recv_all(Socket, [Acc, Data], RecvTimeout);
         {error, closed} -> {ok, iolist_to_binary(Acc)};
         {error, Reason} -> {error, Reason}
       end

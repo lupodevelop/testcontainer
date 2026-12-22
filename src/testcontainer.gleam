@@ -218,7 +218,8 @@ pub fn with_stack(
   })
 }
 
-/// Executes a command inside a running container.
+/// Executes a command inside a running container and waits until it exits,
+/// however long it takes.
 pub fn exec(
   c: container.Container,
   cmd: List(String),

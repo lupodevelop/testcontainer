@@ -18,6 +18,9 @@ Changes by Daniele.
 - Report an unsupported `DOCKER_HOST` as `DockerUnavailable` instead of
   silently using the local socket. Accept a trailing slash and IPv6 hosts in
   `tcp://` addresses.
+- Wait for the whole `TESTCONTAINERS_STOP_TIMEOUT` when stopping a container,
+  and for silent `exec` commands, instead of giving up after 30 seconds. An
+  `exec` command that never exits now blocks its caller.
 
 ## [1.1.0] - 2026-10-17
 
