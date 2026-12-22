@@ -484,16 +484,13 @@ deadline_timeout(Default) ->
 
 %% Strip Docker multiplexed log stream framing - concatenated stdout+stderr.
 %% Each frame: 1 byte type | 3 bytes padding | 4 bytes size (big-endian) | <size> bytes data
-strip_log_frames(<<>>) -> <<>>;
-strip_log_frames(<<_Type:8, _Pad:24, Size:32/big, Rest/binary>>) ->
-  case Size =< byte_size(Rest) of
-    true ->
-      <<Frame:Size/binary, Next/binary>> = Rest,
-      <<Frame/binary, (strip_log_frames(Next))/binary>>;
-    false ->
-      Rest
-  end;
-strip_log_frames(Data) -> Data.
+strip_log_frames(Data) -> iolist_to_binary(log_frames(Data, [])).
+
+log_frames(<<_Type:8, _Pad:24, Size:32/big, Frame:Size/binary, Next/binary>>, Acc) ->
+  log_frames(Next, [Acc, Frame]);
+%% Truncated frame - keep what arrived.
+log_frames(<<_Type:8, _Pad:24, _Size:32/big, Rest/binary>>, Acc) -> [Acc, Rest];
+log_frames(Data, Acc) -> [Acc, Data].
 
 %% Split Docker multiplexed exec output into {Stdout, Stderr}.
 %% Type byte: 1 = stdout, 2 = stderr (0 = stdin, ignored).

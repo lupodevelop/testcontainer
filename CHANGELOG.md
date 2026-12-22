@@ -25,6 +25,10 @@ Changes by Daniele.
 - Fail with `WaitFailed` and the exit code as soon as a container exits before
   becoming ready, instead of waiting for the timeout.
 
+### Changed
+
+- Read large container logs in linear time, which also speeds up `wait.log`.
+
 ## [1.1.0] - 2026-10-17
 
 ### Migration
