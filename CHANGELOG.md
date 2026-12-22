@@ -7,6 +7,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+Changes by Daniele.
+
+### Migration
+
+- `cowl` 2.x is now required. If you use `cowl` directly, upgrade it too and
+  replace `cowl.reveal` and `cowl.use_secret` with `cowl.with_secret`.
+
 ## [1.2.0] - 2026-12-22
 
 Changes by Daniele.
