@@ -55,6 +55,12 @@ let assert Ok(host_port) = container.host_port(redis, port.tcp(6379))
 gleam add testcontainer
 ```
 
+### Upgrading to 1.2
+
+`exec` now waits until the command exits, an unsupported `DOCKER_HOST` is an
+error, and a container that exits before becoming ready returns `WaitFailed`
+instead of `WaitTimedOut`. See the [changelog](CHANGELOG.md).
+
 ### Upgrading to 1.1
 
 Standalone formula `acquire` and `release` callbacks now run in the same
